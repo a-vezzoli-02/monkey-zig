@@ -27,9 +27,22 @@ pub const Lexer = struct {
 
     pub fn nextToken(self: *Self) Token {
         self.skipWhitespace();
+
+        if (self.current_char == 0) {
+            return Token{ .type = .EOF, .literal = "" };
+        }
+
         const current_slice = self.input[self.position..(self.position + 1)];
         const token: Token = switch (self.current_char) {
-            '=' => Token{ .type = .ASSIGN, .literal = current_slice },
+            '=' => blk: {
+                if (self.peekChar() == '=') {
+                    const start = self.position;
+                    self.readChar();
+                    break :blk Token{ .type = .EQ, .literal = self.input[start..(self.position + 1)] };
+                } else {
+                    break :blk Token{ .type = .ASSIGN, .literal = current_slice };
+                }
+            },
             ';' => Token{ .type = .SEMICOLON, .literal = current_slice },
             '(' => Token{ .type = .LPAREN, .literal = current_slice },
             ')' => Token{ .type = .RPAREN, .literal = current_slice },
@@ -37,15 +50,28 @@ pub const Lexer = struct {
             '+' => Token{ .type = .PLUS, .literal = current_slice },
             '{' => Token{ .type = .LBRACE, .literal = current_slice },
             '}' => Token{ .type = .RBRACE, .literal = current_slice },
-            0 => Token{ .type = .EOF, .literal = "" },
+            '-' => Token{ .type = .MINUS, .literal = current_slice },
+            '!' => blk: {
+                if (self.peekChar() == '=') {
+                    const start = self.position;
+                    self.readChar();
+                    break :blk Token{ .type = .NOT_EQ, .literal = self.input[start..(self.position + 1)] };
+                } else {
+                    break :blk Token{ .type = .BANG, .literal = current_slice };
+                }
+            },
+            '/' => Token{ .type = .SLASH, .literal = current_slice },
+            '*' => Token{ .type = .ASTERISK, .literal = current_slice },
+            '<' => Token{ .type = .LT, .literal = current_slice },
+            '>' => Token{ .type = .GT, .literal = current_slice },
             else => blk: {
                 if (isLetter(self.current_char)) {
                     const ident = self.readIdentifier();
                     const token_type = lookupIdent(ident);
-                    break :blk Token{ .type = token_type, .literal = ident };
+                    return Token{ .type = token_type, .literal = ident };
                 } else if (isDigit(self.current_char)) {
                     const ident = self.readNumber();
-                    break :blk Token{ .type = .INT, .literal = ident };
+                    return Token{ .type = .INT, .literal = ident };
                 } else {
                     break :blk Token{ .type = .ILLEGAL, .literal = current_slice };
                 }
@@ -91,6 +117,14 @@ pub const Lexer = struct {
         self.read_position += 1;
     }
 
+    fn peekChar(self: *const Self) u8 {
+        if (self.read_position >= self.input.len) {
+            return 0;
+        } else {
+            return self.input[self.read_position];
+        }
+    }
+
     fn skipWhitespace(self: *Self) void {
         while (std.ascii.isWhitespace(self.current_char)) {
             self.readChar();
@@ -108,6 +142,17 @@ test "test next token" {
         \\};
         \\
         \\let result = add(five, ten);
+        \\!-/*5;
+        \\5 < 10 > 5;
+        \\
+        \\if (5 < 10) {
+        \\    return true;
+        \\} else {
+        \\    return false;
+        \\}
+        \\
+        \\10 == 10;
+        \\10 != 9;
     ;
 
     const expected = &[_]Token{
@@ -121,6 +166,7 @@ test "test next token" {
         Token{ .type = .ASSIGN, .literal = "=" },
         Token{ .type = .INT, .literal = "10" },
         Token{ .type = .SEMICOLON, .literal = ";" },
+
         Token{ .type = .LET, .literal = "let" },
         Token{ .type = .IDENT, .literal = "add" },
         Token{ .type = .ASSIGN, .literal = "=" },
@@ -137,6 +183,7 @@ test "test next token" {
         Token{ .type = .SEMICOLON, .literal = ";" },
         Token{ .type = .RBRACE, .literal = "}" },
         Token{ .type = .SEMICOLON, .literal = ";" },
+
         Token{ .type = .LET, .literal = "let" },
         Token{ .type = .IDENT, .literal = "result" },
         Token{ .type = .ASSIGN, .literal = "=" },
@@ -147,14 +194,54 @@ test "test next token" {
         Token{ .type = .IDENT, .literal = "ten" },
         Token{ .type = .RPAREN, .literal = ")" },
         Token{ .type = .SEMICOLON, .literal = ";" },
+
+        Token{ .type = .BANG, .literal = "!" },
+        Token{ .type = .MINUS, .literal = "-" },
+        Token{ .type = .SLASH, .literal = "/" },
+        Token{ .type = .ASTERISK, .literal = "*" },
+        Token{ .type = .INT, .literal = "5" },
+        Token{ .type = .SEMICOLON, .literal = ";" },
+        Token{ .type = .INT, .literal = "5" },
+        Token{ .type = .LT, .literal = "<" },
+        Token{ .type = .INT, .literal = "10" },
+        Token{ .type = .GT, .literal = ">" },
+        Token{ .type = .INT, .literal = "5" },
+        Token{ .type = .SEMICOLON, .literal = ";" },
+
+        Token{ .type = .IF, .literal = "if" },
+        Token{ .type = .LPAREN, .literal = "(" },
+        Token{ .type = .INT, .literal = "5" },
+        Token{ .type = .LT, .literal = "<" },
+        Token{ .type = .INT, .literal = "10" },
+        Token{ .type = .RPAREN, .literal = ")" },
+        Token{ .type = .LBRACE, .literal = "{" },
+        Token{ .type = .RETURN, .literal = "return" },
+        Token{ .type = .TRUE, .literal = "true" },
+        Token{ .type = .SEMICOLON, .literal = ";" },
+        Token{ .type = .RBRACE, .literal = "}" },
+        Token{ .type = .ELSE, .literal = "else" },
+        Token{ .type = .LBRACE, .literal = "{" },
+        Token{ .type = .RETURN, .literal = "return" },
+        Token{ .type = .FALSE, .literal = "false" },
+        Token{ .type = .SEMICOLON, .literal = ";" },
+        Token{ .type = .RBRACE, .literal = "}" },
+
+        Token{ .type = .INT, .literal = "10" },
+        Token{ .type = .EQ, .literal = "==" },
+        Token{ .type = .INT, .literal = "10" },
+        Token{ .type = .SEMICOLON, .literal = ";" },
+        Token{ .type = .INT, .literal = "10" },
+        Token{ .type = .NOT_EQ, .literal = "!=" },
+        Token{ .type = .INT, .literal = "9" },
+        Token{ .type = .SEMICOLON, .literal = ";" },
+
         Token{ .type = .EOF, .literal = "" },
     };
 
     var lexer = Lexer.init(input);
 
-    for (expected, 0..) |exp, i| {
+    for (expected) |exp| {
         const actual = lexer.nextToken();
-        std.debug.print("i: {d}\n", .{i});
         try std.testing.expectEqualDeep(exp, actual);
     }
 }

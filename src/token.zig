@@ -11,6 +11,14 @@ pub const TokenType = enum {
     // Operators
     ASSIGN,
     PLUS,
+    MINUS,
+    BANG,
+    ASTERISK,
+    SLASH,
+    LT,
+    GT,
+    EQ,
+    NOT_EQ,
 
     // Delimiters
     COMMA,
@@ -24,6 +32,11 @@ pub const TokenType = enum {
     // Keywords
     FUNCTION,
     LET,
+    IF,
+    ELSE,
+    RETURN,
+    TRUE,
+    FALSE,
 };
 
 pub const Token = struct {
@@ -34,6 +47,11 @@ pub const Token = struct {
 pub const keywords = std.StaticStringMap(TokenType).initComptime(.{
     .{ "fn", TokenType.FUNCTION },
     .{ "let", TokenType.LET },
+    .{ "if", TokenType.IF },
+    .{ "else", TokenType.ELSE },
+    .{ "return", TokenType.RETURN },
+    .{ "true", TokenType.TRUE },
+    .{ "false", TokenType.FALSE },
 });
 
 pub fn lookupIdent(ident: []const u8) TokenType {
