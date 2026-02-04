@@ -5,11 +5,13 @@ pub const Node = struct {
 };
 
 pub const Expression = union(enum) {
-    letStatement: LetStatement,
+    identifier: *Identifier,
 };
 
 pub const Statement = union(enum) {
-    Identifier: Identifier,
+    let_statement: *LetStatement,
+    return_statement: *ReturnStatement,
+    expression_statement: *ExpressionStatement,
 };
 
 pub const Identifier = struct {
@@ -20,7 +22,17 @@ pub const Identifier = struct {
 pub const LetStatement = struct {
     token: _token.Token,
     name: *Identifier,
-    value: *Expression,
+    value: Expression,
+};
+
+pub const ReturnStatement = struct {
+    token: _token.Token,
+    value: Expression,
+};
+
+pub const ExpressionStatement = struct {
+    token: _token.Token,
+    expression: Expression,
 };
 
 pub const Program = struct {

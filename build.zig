@@ -28,6 +28,7 @@ pub fn build(b: *std.Build) void {
     }
 
     const exe_tests = b.addTest(.{
+        .test_runner = .{ .path = b.path("test_runner.zig"), .mode = .simple },
         .root_module = exe.root_module,
     });
 
