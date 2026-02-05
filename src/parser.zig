@@ -4,7 +4,6 @@ const _token = @import("./token.zig");
 const _ast = @import("./ast.zig");
 
 const Precedence = enum {
-    BLANK,
     LOWEST,
     EQUALS,
     LESSGREATER,
@@ -13,6 +12,20 @@ const Precedence = enum {
     PREFIX,
     CALL,
 };
+
+fn getPrecedence(token_type: _token.TokenType) ?Precedence {
+    return switch (token_type) {
+        .EQ => Precedence.EQUALS,
+        .NOT_EQ => Precedence.EQUALS,
+        .LT => Precedence.LESSGREATER,
+        .GT => Precedence.LESSGREATER,
+        .PLUS => Precedence.SUM,
+        .MINUS => Precedence.SUM,
+        .SLASH => Precedence.PRODUCT,
+        .ASTERISK => Precedence.PRODUCT,
+        else => null,
+    };
+}
 
 const PrefixParseFn = *const fn (*Parser) anyerror!_ast.Expression;
 const InfixParseFn = *const fn (*Parser, _ast.Expression) anyerror!_ast.Expression;
@@ -48,8 +61,21 @@ pub const Parser = struct {
 
         try t.putPrefix(.IDENT, Self.parseIdentifier);
         try t.putPrefix(.INT, Self.parseIntegerLiteral);
+        try t.putPrefix(.TRUE, Self.parseBooleanLiteral);
+        try t.putPrefix(.FALSE, Self.parseBooleanLiteral);
         try t.putPrefix(.BANG, Self.parsePrefixExpression);
         try t.putPrefix(.MINUS, Self.parsePrefixExpression);
+        try t.putPrefix(.LPAREN, Self.parseGroupedExpression);
+        try t.putPrefix(.IF, Self.parseIfExpression);
+
+        try t.putInfix(.PLUS, Self.parseInfixExpression);
+        try t.putInfix(.MINUS, Self.parseInfixExpression);
+        try t.putInfix(.ASTERISK, Self.parseInfixExpression);
+        try t.putInfix(.SLASH, Self.parseInfixExpression);
+        try t.putInfix(.LT, Self.parseInfixExpression);
+        try t.putInfix(.GT, Self.parseInfixExpression);
+        try t.putInfix(.EQ, Self.parseInfixExpression);
+        try t.putInfix(.NOT_EQ, Self.parseInfixExpression);
 
         t.nextToken();
         t.nextToken();
@@ -124,7 +150,7 @@ pub const Parser = struct {
         try self.expectPeek(.ASSIGN);
         self.nextToken();
 
-        statement.value = try self.parseExpression(.BLANK);
+        statement.value = try self.parseExpression(.LOWEST);
 
         try self.expectPeek(.SEMICOLON);
 
@@ -135,15 +161,13 @@ pub const Parser = struct {
         const statement = try self.arena.allocator().create(_ast.ReturnStatement);
         statement.token = self.current_token;
         self.nextToken();
-        statement.value = try self.parseExpression(.BLANK);
+        statement.value = try self.parseExpression(.LOWEST);
         try self.expectPeek(.SEMICOLON);
         return statement;
     }
 
     fn parseExpressionStatement(self: *Self) !*_ast.ExpressionStatement {
         const statement = try self.arena.allocator().create(_ast.ExpressionStatement);
-        statement.token = self.current_token;
-
         statement.expression = try self.parseExpression(.LOWEST);
 
         if (self.peekTokenIs(.SEMICOLON)) {
@@ -153,14 +177,42 @@ pub const Parser = struct {
         return statement;
     }
 
+    fn parseBlockStatement(self: *Self) !_ast.BlockStatement {
+        var block_statement: _ast.BlockStatement = undefined;
+        block_statement.token = self.current_token;
+
+        var statements = std.ArrayList(_ast.Statement).empty;
+
+        self.nextToken();
+
+        while (!self.currentTokenIs(.RBRACE) and !self.currentTokenIs(.EOF)) {
+            const statement = try self.parseStatement();
+            try statements.append(self.arena.allocator(), statement);
+            self.nextToken();
+        }
+
+        block_statement.statements = statements.items;
+
+        return block_statement;
+    }
+
     fn parseExpression(self: *Self, precedence: Precedence) !_ast.Expression {
-        _ = precedence;
         const prefix = self.prefix_parse_fns.get(self.current_token.type) orelse {
             try self.appendError("Unregistered prefix fn for TokenType: {}", .{self.current_token.type});
             return error.ParseError;
         };
 
-        return prefix(self);
+        var left_expression = try prefix(self);
+
+        const int_precedence = @intFromEnum(precedence);
+        const int_peek_precedence = @intFromEnum(self.peekPrecedence());
+        while (!self.peekTokenIs(.SEMICOLON) and int_precedence < int_peek_precedence) {
+            const infix = self.infix_parse_fns.get(self.peek_token.type) orelse return left_expression;
+            self.nextToken();
+            left_expression = try infix(self, left_expression);
+        }
+
+        return left_expression;
     }
 
     fn parseIdentifier(self: *Self) !_ast.Expression {
@@ -180,6 +232,13 @@ pub const Parser = struct {
         return _ast.Expression{ .integer_literal = integer_literal };
     }
 
+    fn parseBooleanLiteral(self: *Self) !_ast.Expression {
+        const boolean_literal = try self.arena.allocator().create(_ast.BooleanLiteral);
+        boolean_literal.token = self.current_token;
+        boolean_literal.value = self.currentTokenIs(.TRUE);
+        return _ast.Expression{ .boolean_expression = boolean_literal };
+    }
+
     fn parsePrefixExpression(self: *Self) !_ast.Expression {
         const prefix_expression = try self.arena.allocator().create(_ast.PrefixExpression);
         prefix_expression.token = self.current_token;
@@ -188,8 +247,66 @@ pub const Parser = struct {
             _token.TokenType.MINUS => .MINUS,
             else => unreachable,
         };
+        self.nextToken();
         prefix_expression.right = try self.parseExpression(.PREFIX);
         return _ast.Expression{ .prefix_expression = prefix_expression };
+    }
+
+    fn parseGroupedExpression(self: *Self) !_ast.Expression {
+        self.nextToken();
+
+        const expression = try self.parseExpression(.LOWEST);
+        try self.expectPeek(.RPAREN);
+
+        return expression;
+    }
+
+    fn parseIfExpression(self: *Self) !_ast.Expression {
+        const if_expression = try self.arena.allocator().create(_ast.IfExpression);
+        if_expression.token = self.current_token;
+
+        try self.expectPeek(.LPAREN);
+
+        self.nextToken();
+
+        if_expression.condition = try self.parseExpression(.LOWEST);
+        try self.expectPeek(.RPAREN);
+
+        try self.expectPeek(.LBRACE);
+        if_expression.consequence = try self.parseBlockStatement();
+
+        if (self.peekTokenIs(.ELSE)) {
+            self.nextToken();
+            try self.expectPeek(.LBRACE);
+            if_expression.alternative = try self.parseBlockStatement();
+        } else {
+            if_expression.alternative = null;
+        }
+
+        return _ast.Expression{ .if_expression = if_expression };
+    }
+
+    fn parseInfixExpression(self: *Self, left: _ast.Expression) !_ast.Expression {
+        const infix_expression = try self.arena.allocator().create(_ast.InfixExpression);
+        infix_expression.left = left;
+        infix_expression.token = self.current_token;
+        infix_expression.operator = switch (self.current_token.type) {
+            _token.TokenType.PLUS => .PLUS,
+            _token.TokenType.MINUS => .MINUS,
+            _token.TokenType.ASTERISK => .ASTERISK,
+            _token.TokenType.SLASH => .SLASH,
+            _token.TokenType.LT => .LT,
+            _token.TokenType.GT => .GT,
+            _token.TokenType.EQ => .EQ,
+            _token.TokenType.NOT_EQ => .NOT_EQ,
+            else => unreachable,
+        };
+
+        const precedence = self.currentPrecedence();
+        self.nextToken();
+
+        infix_expression.right = try self.parseExpression(precedence);
+        return _ast.Expression{ .infix_expression = infix_expression };
     }
 
     fn skipUntilSemicolon(self: *Self) void {
@@ -209,6 +326,14 @@ pub const Parser = struct {
     fn appendError(self: *Self, comptime fmt: []const u8, args: anytype) !void {
         const message = try std.fmt.allocPrint(self.arena.allocator(), fmt, args);
         try self.errors.append(self.arena.allocator(), message);
+    }
+
+    fn peekPrecedence(self: *const Self) Precedence {
+        return getPrecedence(self.peek_token.type) orelse Precedence.LOWEST;
+    }
+
+    fn currentPrecedence(self: *const Self) Precedence {
+        return getPrecedence(self.current_token.type) orelse Precedence.LOWEST;
     }
 
     fn putInfix(self: *Self, key: _token.TokenType, value: InfixParseFn) !void {
@@ -247,10 +372,9 @@ fn testCreateReturnStatementStat(comptime value: _ast.Expression) _ast.Statement
     };
 }
 
-fn testCreateExpressionStatementStat(comptime token: _token.Token, comptime value: _ast.Expression) _ast.Statement {
+fn testCreateExpressionStatementStat(comptime value: _ast.Expression) _ast.Statement {
     return _ast.Statement{
         .expression_statement = &_ast.ExpressionStatement{
-            .token = token,
             .expression = value,
         },
     };
@@ -294,6 +418,23 @@ fn testCreateIdentifierExpr(comptime value: []const u8) _ast.Expression {
     };
 }
 
+fn testCreateBooleanLiteralExpr(comptime value: bool) _ast.Expression {
+    return _ast.Expression{ .boolean_expression = &_ast.BooleanLiteral{
+        .token = if (value)
+            _token.Token{ .type = .TRUE, .literal = "true" }
+        else
+            _token.Token{ .type = .FALSE, .literal = "false" },
+        .value = value,
+    } };
+}
+
+fn testCreateBlockStatement(comptime statements: []const _ast.Statement) _ast.BlockStatement {
+    return _ast.BlockStatement{
+        .token = _token.Token{ .type = .LBRACE, .literal = "{" },
+        .statements = statements,
+    };
+}
+
 fn testCreatePrefixExpressionExpr(
     comptime token: _token.Token,
     comptime right: _ast.Expression,
@@ -307,6 +448,60 @@ fn testCreatePrefixExpressionExpr(
                 else => unreachable,
             },
             .right = right,
+        },
+    };
+}
+
+fn testCreateInfixExpressionExpr(
+    comptime left: _ast.Expression,
+    comptime token: _token.Token,
+    comptime right: _ast.Expression,
+) _ast.Expression {
+    return _ast.Expression{
+        .infix_expression = &_ast.InfixExpression{
+            .left = left,
+            .token = token,
+            .operator = switch (token.type) {
+                _token.TokenType.PLUS => .PLUS,
+                _token.TokenType.MINUS => .MINUS,
+                _token.TokenType.ASTERISK => .ASTERISK,
+                _token.TokenType.SLASH => .SLASH,
+                _token.TokenType.LT => .LT,
+                _token.TokenType.GT => .GT,
+                _token.TokenType.EQ => .EQ,
+                _token.TokenType.NOT_EQ => .NOT_EQ,
+                else => unreachable,
+            },
+            .right = right,
+        },
+    };
+}
+
+fn testCreateIfExpressionExpr(
+    comptime condition: _ast.Expression,
+    comptime consequence: _ast.BlockStatement,
+) _ast.Expression {
+    return _ast.Expression{
+        .if_expression = &_ast.IfExpression{
+            .token = _token.Token{ .type = .IF, .literal = "if" },
+            .condition = condition,
+            .consequence = consequence,
+            .alternative = null,
+        },
+    };
+}
+
+fn testCreateIfElseExpressionExpr(
+    comptime condition: _ast.Expression,
+    comptime consequence: _ast.BlockStatement,
+    comptime alternative: _ast.BlockStatement,
+) _ast.Expression {
+    return _ast.Expression{
+        .if_expression = &_ast.IfExpression{
+            .token = _token.Token{ .type = .IF, .literal = "if" },
+            .condition = condition,
+            .consequence = consequence,
+            .alternative = alternative,
         },
     };
 }
@@ -353,7 +548,6 @@ test "identifier expression" {
     const expected = _ast.Program{
         .statements = &[_]_ast.Statement{
             testCreateExpressionStatementStat(
-                testCreateIdentToken("foobar"),
                 testCreateIdentifierExpr("foobar"),
             ),
         },
@@ -393,6 +587,7 @@ test "prefix expressions" {
     const input =
         \\!5;
         \\-15;
+        \\!-3;
     ;
 
     const bang_token = _token.Token{ .type = _token.TokenType.BANG, .literal = "!" };
@@ -401,23 +596,218 @@ test "prefix expressions" {
     const expected = _ast.Program{
         .statements = &[_]_ast.Statement{
             testCreateExpressionStatementStat(
-                bang_token,
                 testCreatePrefixExpressionExpr(
                     bang_token,
                     testCreateIntegerLiteralExpr(5),
                 ),
             ),
             testCreateExpressionStatementStat(
-                minus_token,
                 testCreatePrefixExpressionExpr(
                     minus_token,
                     testCreateIntegerLiteralExpr(15),
                 ),
             ),
+            testCreateExpressionStatementStat(
+                testCreatePrefixExpressionExpr(
+                    bang_token,
+                    testCreatePrefixExpressionExpr(
+                        minus_token,
+                        testCreateIntegerLiteralExpr(3),
+                    ),
+                ),
+            ),
         },
     };
 
-    std.debug.print("expected: {f}\n", .{expected});
+    try testParser(input, expected);
+}
+
+test "infix expressions" {
+    const input =
+        \\5+5;
+        \\5-5;
+        \\5*5;
+        \\5/5;
+        \\5<5;
+        \\5>5;
+        \\5==5;
+        \\5!=5;
+        \\5>5==-5<5;
+    ;
+
+    const five = comptime testCreateIntegerLiteralExpr(5);
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .PLUS, .literal = "+" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .MINUS, .literal = "-" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .ASTERISK, .literal = "*" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .SLASH, .literal = "/" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .LT, .literal = "<" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .GT, .literal = ">" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .EQ, .literal = "==" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    five,
+                    _token.Token{ .type = .NOT_EQ, .literal = "!=" },
+                    five,
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    testCreateInfixExpressionExpr(
+                        five,
+                        _token.Token{ .type = .GT, .literal = ">" },
+                        five,
+                    ),
+                    _token.Token{ .type = .EQ, .literal = "==" },
+                    testCreateInfixExpressionExpr(
+                        testCreatePrefixExpressionExpr(
+                            _token.Token{ .type = .MINUS, .literal = "-" },
+                            five,
+                        ),
+                        _token.Token{ .type = .LT, .literal = "<" },
+                        five,
+                    ),
+                ),
+            ),
+        },
+    };
+
+    try testParser(input, expected);
+}
+
+test "boolean expression" {
+    const input =
+        \\false;
+        \\true;
+    ;
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(testCreateBooleanLiteralExpr(false)),
+            testCreateExpressionStatementStat(testCreateBooleanLiteralExpr(true)),
+        },
+    };
+
+    try testParser(input, expected);
+}
+
+test "grouped expression" {
+    const input =
+        \\(5+1)*2;
+    ;
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                testCreateInfixExpressionExpr(
+                    testCreateInfixExpressionExpr(
+                        testCreateIntegerLiteralExpr(5),
+                        _token.Token{ .type = .PLUS, .literal = "+" },
+                        testCreateIntegerLiteralExpr(1),
+                    ),
+                    _token.Token{ .type = .ASTERISK, .literal = "*" },
+                    testCreateIntegerLiteralExpr(2),
+                ),
+            ),
+        },
+    };
+
+    try testParser(input, expected);
+}
+
+test "if expression" {
+    const input = "if (true) { 10; };";
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                testCreateIfExpressionExpr(
+                    testCreateBooleanLiteralExpr(true),
+                    testCreateBlockStatement(
+                        &[_]_ast.Statement{
+                            testCreateExpressionStatementStat(
+                                testCreateIntegerLiteralExpr(10),
+                            ),
+                        },
+                    ),
+                ),
+            ),
+        },
+    };
+
+    try testParser(input, expected);
+}
+
+test "if else expression" {
+    const input = "if (true) { 10; } else {11;};";
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                testCreateIfElseExpressionExpr(
+                    testCreateBooleanLiteralExpr(true),
+                    testCreateBlockStatement(
+                        &[_]_ast.Statement{
+                            testCreateExpressionStatementStat(
+                                testCreateIntegerLiteralExpr(10),
+                            ),
+                        },
+                    ),
+                    testCreateBlockStatement(
+                        &[_]_ast.Statement{
+                            testCreateExpressionStatementStat(
+                                testCreateIntegerLiteralExpr(11),
+                            ),
+                        },
+                    ),
+                ),
+            ),
+        },
+    };
 
     try testParser(input, expected);
 }

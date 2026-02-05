@@ -8,7 +8,10 @@ pub const Node = struct {
 pub const Expression = union(enum) {
     identifier: *const Identifier,
     integer_literal: *const IntegerLiteral,
+    boolean_expression: *const BooleanLiteral,
     prefix_expression: *const PrefixExpression,
+    infix_expression: *const InfixExpression,
+    if_expression: *const IfExpression,
 
     pub fn format(
         self: @This(),
@@ -18,6 +21,9 @@ pub const Expression = union(enum) {
             Expression.identifier => |x| try writer.print("{f}", .{x}),
             Expression.integer_literal => |x| try writer.print("{f}", .{x}),
             Expression.prefix_expression => |x| try writer.print("{f}", .{x}),
+            Expression.infix_expression => |x| try writer.print("{f}", .{x}),
+            Expression.boolean_expression => |x| try writer.print("{f}", .{x}),
+            Expression.if_expression => |x| try writer.print("{f}", .{x}),
         }
     }
 };
@@ -46,6 +52,18 @@ pub const IntegerLiteral = struct {
     }
 };
 
+pub const BooleanLiteral = struct {
+    token: _token.Token,
+    value: bool,
+
+    pub fn format(
+        self: @This(),
+        writer: *std.Io.Writer,
+    ) std.Io.Writer.Error!void {
+        return writer.print("BooleanLiteral({})", .{self.value});
+    }
+};
+
 pub const PrefixExpression = struct {
     token: _token.Token,
     operator: enum { BANG, MINUS },
@@ -56,6 +74,55 @@ pub const PrefixExpression = struct {
         writer: *std.Io.Writer,
     ) std.Io.Writer.Error!void {
         return writer.print("PrefixExpression({}, {f})", .{ self.operator, self.right });
+    }
+};
+
+pub const InfixExpression = struct {
+    token: _token.Token, // the operator
+    left: Expression,
+    operator: enum { PLUS, MINUS, ASTERISK, SLASH, LT, GT, EQ, NOT_EQ },
+    right: Expression,
+
+    pub fn format(
+        self: @This(),
+        writer: *std.Io.Writer,
+    ) std.Io.Writer.Error!void {
+        return writer.print("InfixExpression({f}, {}, {f})", .{ self.left, self.operator, self.right });
+    }
+};
+
+pub const IfExpression = struct {
+    token: _token.Token, // the 'if' keyword
+    condition: Expression,
+    consequence: BlockStatement,
+    alternative: ?BlockStatement,
+
+    pub fn format(
+        self: @This(),
+        writer: *std.Io.Writer,
+    ) std.Io.Writer.Error!void {
+        try writer.print("IfExpression({f}, {f}", .{ self.condition, self.consequence });
+        if (self.alternative) |alt| {
+            try writer.print(", {f})\n", .{alt});
+        } else {
+            try writer.print(")\n", .{});
+        }
+    }
+};
+
+pub const BlockStatement = struct {
+    token: _token.Token, // the '{' token
+    statements: []const Statement,
+
+    pub fn format(
+        self: @This(),
+        writer: *std.Io.Writer,
+    ) std.Io.Writer.Error!void {
+        try writer.print("BlockStatement(\n", .{});
+        for (self.statements) |stat| {
+            try writer.print("  {f}\n", .{stat});
+        }
+        try writer.print(")\n", .{});
     }
 };
 
@@ -102,7 +169,6 @@ pub const ReturnStatement = struct {
 };
 
 pub const ExpressionStatement = struct {
-    token: _token.Token,
     expression: Expression,
 
     pub fn format(
