@@ -44,4 +44,5 @@ pub fn build(b: *std.Build) void {
     });
     const check = b.step("check", "Check if foo compiles");
     check.dependOn(&exe_check.step);
+    check.dependOn(&exe_tests.step);
 }

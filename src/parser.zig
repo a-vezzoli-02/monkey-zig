@@ -14,8 +14,8 @@ const Precedence = enum {
     CALL,
 };
 
-const PrefixParseFn = *const fn () _ast.Expression;
-const InfixParseFn = *const fn (_ast.Expression) _ast.Expression;
+const PrefixParseFn = *const fn (*Parser) anyerror!_ast.Expression;
+const InfixParseFn = *const fn (*Parser, _ast.Expression) anyerror!_ast.Expression;
 
 pub const Parser = struct {
     const Self = @This();
@@ -46,7 +46,10 @@ pub const Parser = struct {
             .infix_parse_fns = std.AutoHashMapUnmanaged(_token.TokenType, InfixParseFn).empty,
         };
 
-        t.putPrefix(.IDENT, t.parseIdentifier);
+        try t.putPrefix(.IDENT, Self.parseIdentifier);
+        try t.putPrefix(.INT, Self.parseIntegerLiteral);
+        try t.putPrefix(.BANG, Self.parsePrefixExpression);
+        try t.putPrefix(.MINUS, Self.parsePrefixExpression);
 
         t.nextToken();
         t.nextToken();
@@ -110,21 +113,20 @@ pub const Parser = struct {
     }
 
     fn parseLetStatement(self: *Self) !*_ast.LetStatement {
-        std.debug.print("Parsing let statement. Current token type {}\n", .{self.current_token.type});
         const statement = try self.arena.allocator().create(_ast.LetStatement);
         statement.token = self.current_token;
 
         try self.expectPeek(.IDENT);
 
-        const identifier = try self.arena.allocator().create(_ast.Identifier);
-        identifier.token = self.current_token;
-        identifier.value = self.current_token.literal;
-        statement.name = identifier;
+        statement.name.token = self.current_token;
+        statement.name.value = self.current_token.literal;
 
         try self.expectPeek(.ASSIGN);
+        self.nextToken();
 
-        // TODO: Change with parse expression
-        self.skipUntilSemicolon();
+        statement.value = try self.parseExpression(.BLANK);
+
+        try self.expectPeek(.SEMICOLON);
 
         return statement;
     }
@@ -132,10 +134,9 @@ pub const Parser = struct {
     fn parseReturnStatement(self: *Self) !*_ast.ReturnStatement {
         const statement = try self.arena.allocator().create(_ast.ReturnStatement);
         statement.token = self.current_token;
-
-        // TODO: Change with parse expression
-        self.skipUntilSemicolon();
-
+        self.nextToken();
+        statement.value = try self.parseExpression(.BLANK);
+        try self.expectPeek(.SEMICOLON);
         return statement;
     }
 
@@ -143,7 +144,7 @@ pub const Parser = struct {
         const statement = try self.arena.allocator().create(_ast.ExpressionStatement);
         statement.token = self.current_token;
 
-        statement.expression = self.parseExpression(.LOWEST);
+        statement.expression = try self.parseExpression(.LOWEST);
 
         if (self.peekTokenIs(.SEMICOLON)) {
             self.nextToken();
@@ -155,17 +156,40 @@ pub const Parser = struct {
     fn parseExpression(self: *Self, precedence: Precedence) !_ast.Expression {
         _ = precedence;
         const prefix = self.prefix_parse_fns.get(self.current_token.type) orelse {
-            self.appendError("Unregistered prefix fn for TokenType: {}", .{self.current_token.type});
+            try self.appendError("Unregistered prefix fn for TokenType: {}", .{self.current_token.type});
+            return error.ParseError;
         };
 
-        return prefix();
+        return prefix(self);
     }
 
     fn parseIdentifier(self: *Self) !_ast.Expression {
         const identifier = try self.arena.allocator().create(_ast.Identifier);
         identifier.token = self.current_token;
         identifier.value = self.current_token.literal;
-        return identifier;
+        return _ast.Expression{ .identifier = identifier };
+    }
+
+    fn parseIntegerLiteral(self: *Self) !_ast.Expression {
+        const integer_literal = try self.arena.allocator().create(_ast.IntegerLiteral);
+        integer_literal.token = self.current_token;
+        integer_literal.value = std.fmt.parseInt(u64, self.current_token.literal, 10) catch {
+            try self.appendError("Could not parse {s} as integer", .{self.current_token.literal});
+            return error.ParserError;
+        };
+        return _ast.Expression{ .integer_literal = integer_literal };
+    }
+
+    fn parsePrefixExpression(self: *Self) !_ast.Expression {
+        const prefix_expression = try self.arena.allocator().create(_ast.PrefixExpression);
+        prefix_expression.token = self.current_token;
+        prefix_expression.operator = switch (self.current_token.type) {
+            _token.TokenType.BANG => .BANG,
+            _token.TokenType.MINUS => .MINUS,
+            else => unreachable,
+        };
+        prefix_expression.right = try self.parseExpression(.PREFIX);
+        return _ast.Expression{ .prefix_expression = prefix_expression };
     }
 
     fn skipUntilSemicolon(self: *Self) void {
@@ -188,11 +212,11 @@ pub const Parser = struct {
     }
 
     fn putInfix(self: *Self, key: _token.TokenType, value: InfixParseFn) !void {
-        self.infix_parse_fns.put(self.arena.allocator(), key, value);
+        try self.infix_parse_fns.put(self.arena.allocator(), key, value);
     }
 
     fn putPrefix(self: *Self, key: _token.TokenType, value: PrefixParseFn) !void {
-        self.prefix_parse_fns.put(self.arena.allocator(), key, value);
+        try self.prefix_parse_fns.put(self.arena.allocator(), key, value);
     }
 
     fn expectPeek(self: *Self, token_type: _token.TokenType) !void {
@@ -207,15 +231,89 @@ pub const Parser = struct {
     }
 };
 
-test "let statements" {
-    const input =
-        \\let x = 5;
-        \\let y = 10;
-        \\let foobar = 838383;
-    ;
+fn testCreateIdentToken(comptime value: []const u8) _token.Token {
+    return _token.Token{
+        .type = _token.TokenType.IDENT,
+        .literal = value,
+    };
+}
 
+fn testCreateReturnStatementStat(comptime value: _ast.Expression) _ast.Statement {
+    return _ast.Statement{
+        .return_statement = &_ast.ReturnStatement{
+            .token = _token.Token{ .literal = "return", .type = .RETURN },
+            .value = value,
+        },
+    };
+}
+
+fn testCreateExpressionStatementStat(comptime token: _token.Token, comptime value: _ast.Expression) _ast.Statement {
+    return _ast.Statement{
+        .expression_statement = &_ast.ExpressionStatement{
+            .token = token,
+            .expression = value,
+        },
+    };
+}
+
+fn testCreateLetStatementStat(
+    comptime name: _ast.Identifier,
+    comptime value: _ast.Expression,
+) _ast.Statement {
+    return _ast.Statement{
+        .let_statement = &_ast.LetStatement{
+            .token = _token.Token{ .literal = "let", .type = .LET },
+            .name = name,
+            .value = value,
+        },
+    };
+}
+
+fn testCreateIdentifier(comptime value: []const u8) _ast.Identifier {
+    return _ast.Identifier{
+        .token = _token.Token{ .type = _token.TokenType.IDENT, .literal = value },
+        .value = value,
+    };
+}
+
+fn testCreateIntegerLiteralExpr(comptime value: u64) _ast.Expression {
+    return _ast.Expression{
+        .integer_literal = &_ast.IntegerLiteral{
+            .token = _token.Token{
+                .type = _token.TokenType.INT,
+                .literal = std.fmt.comptimePrint("{}", .{value}),
+            },
+            .value = value,
+        },
+    };
+}
+
+fn testCreateIdentifierExpr(comptime value: []const u8) _ast.Expression {
+    return _ast.Expression{
+        .identifier = &testCreateIdentifier(value),
+    };
+}
+
+fn testCreatePrefixExpressionExpr(
+    comptime token: _token.Token,
+    comptime right: _ast.Expression,
+) _ast.Expression {
+    return _ast.Expression{
+        .prefix_expression = &_ast.PrefixExpression{
+            .token = token,
+            .operator = switch (token.type) {
+                _token.TokenType.BANG => .BANG,
+                _token.TokenType.MINUS => .MINUS,
+                else => unreachable,
+            },
+            .right = right,
+        },
+    };
+}
+
+fn testParser(comptime input: []const u8, expected: _ast.Program) !void {
     var lexer = _lexer.Lexer.init(input);
-    var parser = Parser.init(std.testing.allocator, &lexer);
+    var parser = try Parser.init(std.testing.allocator, &lexer);
     defer parser.deinit();
 
     const program = parser.parseProgram() catch |err| {
@@ -226,7 +324,9 @@ test "let statements" {
         return err;
     };
 
-    std.debug.print("{any}", .{program});
+    std.debug.print("{f}\n", .{program.*});
+
+    try std.testing.expectEqualDeep(expected, program.*);
 }
 
 test "return statements" {
@@ -236,35 +336,88 @@ test "return statements" {
         \\return 993322;
     ;
 
-    var lexer = _lexer.Lexer.init(input);
-    var parser = try Parser.init(std.testing.allocator, &lexer);
-    defer parser.deinit();
-
-    const program = parser.parseProgram() catch |err| {
-        std.debug.print("Error: {}\n", .{err});
-        for (parser.errors.items) |e| {
-            std.debug.print("Error: {s}\n", .{e});
-        }
-        return err;
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateReturnStatementStat(testCreateIntegerLiteralExpr(5)),
+            testCreateReturnStatementStat(testCreateIntegerLiteralExpr(10)),
+            testCreateReturnStatementStat(testCreateIntegerLiteralExpr(993322)),
+        },
     };
 
-    std.debug.print("{any}", .{program});
+    try testParser(input, expected);
 }
 
 test "identifier expression" {
     const input = "foobar;";
 
-    var lexer = _lexer.Lexer.init(input);
-    var parser = try Parser.init(std.testing.allocator, &lexer);
-    defer parser.deinit();
-
-    const program = parser.parseProgram() catch |err| {
-        std.debug.print("Error: {}\n", .{err});
-        for (parser.errors.items) |e| {
-            std.debug.print("Error: {s}\n", .{e});
-        }
-        return err;
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                testCreateIdentToken("foobar"),
+                testCreateIdentifierExpr("foobar"),
+            ),
+        },
     };
 
-    std.debug.print("{any}", .{program});
+    try testParser(input, expected);
+}
+
+test "let statements" {
+    const input =
+        \\let x = 5;
+        \\let y = 10;
+        \\let foobar = 838383;
+    ;
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateLetStatementStat(
+                testCreateIdentifier("x"),
+                testCreateIntegerLiteralExpr(5),
+            ),
+            testCreateLetStatementStat(
+                testCreateIdentifier("y"),
+                testCreateIntegerLiteralExpr(10),
+            ),
+            testCreateLetStatementStat(
+                testCreateIdentifier("foobar"),
+                testCreateIntegerLiteralExpr(838383),
+            ),
+        },
+    };
+
+    try testParser(input, expected);
+}
+
+test "prefix expressions" {
+    const input =
+        \\!5;
+        \\-15;
+    ;
+
+    const bang_token = _token.Token{ .type = _token.TokenType.BANG, .literal = "!" };
+    const minus_token = _token.Token{ .type = _token.TokenType.MINUS, .literal = "-" };
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                bang_token,
+                testCreatePrefixExpressionExpr(
+                    bang_token,
+                    testCreateIntegerLiteralExpr(5),
+                ),
+            ),
+            testCreateExpressionStatementStat(
+                minus_token,
+                testCreatePrefixExpressionExpr(
+                    minus_token,
+                    testCreateIntegerLiteralExpr(15),
+                ),
+            ),
+        },
+    };
+
+    std.debug.print("expected: {f}\n", .{expected});
+
+    try testParser(input, expected);
 }

@@ -42,6 +42,13 @@ pub const TokenType = enum {
 pub const Token = struct {
     type: TokenType,
     literal: []const u8,
+
+    pub fn format(
+        self: @This(),
+        writer: *std.Io.Writer,
+    ) std.Io.Writer.Error!void {
+        return writer.print("Token({}, {s})", .{ self.type, self.literal });
+    }
 };
 
 pub const keywords = std.StaticStringMap(TokenType).initComptime(.{

@@ -1,5 +1,10 @@
 const std = @import("std");
-const _repl = @import("./repl.zig");
+pub const _repl = @import("./repl.zig");
+pub const _parser = @import("./parser.zig");
+
+test {
+    std.testing.refAllDeclsRecursive(@This());
+}
 
 pub fn main() !void {
     var stdout_writer = std.fs.File.stdout().writerStreaming(&.{});
