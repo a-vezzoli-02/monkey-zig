@@ -1,6 +1,7 @@
 const std = @import("std");
 pub const _repl = @import("./repl.zig");
 pub const _parser = @import("./parser.zig");
+pub const _evaluator = @import("./evaluator.zig");
 
 test {
     std.testing.refAllDeclsRecursive(@This());

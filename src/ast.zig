@@ -1,8 +1,10 @@
 const std = @import("std");
 const _token = @import("./token.zig");
 
-pub const Node = struct {
-    token_literal: []const u8,
+pub const Node = union(enum) {
+    expression: *const Expression,
+    statement: *const Statement,
+    program: *const Program,
 };
 
 const formatReturn = std.io.Writer.Error!void;
@@ -64,7 +66,7 @@ pub const Identifier = struct {
 
 pub const IntegerLiteral = struct {
     token: _token.Token,
-    value: u64,
+    value: i64,
 
     pub fn format(
         self: @This(),

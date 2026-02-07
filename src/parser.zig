@@ -96,8 +96,8 @@ pub const Parser = struct {
         self.peek_token = self.lexer.nextToken();
     }
 
-    pub fn parseProgram(self: *Self) !*_ast.Program {
-        const program = try self.arena.allocator().create(_ast.Program);
+    pub fn parseProgram(self: *Self) !_ast.Program {
+        var program: _ast.Program = undefined;
 
         var statements = std.ArrayList(_ast.Statement).empty;
 
@@ -107,7 +107,7 @@ pub const Parser = struct {
             if (statement) |s| {
                 try statements.append(self.arena.allocator(), s);
             } else {
-                while (!self.currentTokenIs(.SEMICOLON)) {
+                while (!self.currentTokenIs(.SEMICOLON) and !self.currentTokenIs(.EOF)) {
                     self.nextToken();
                 }
                 got_error = true;
@@ -237,7 +237,7 @@ pub const Parser = struct {
     fn parseIntegerLiteral(self: *Self) !_ast.Expression {
         const integer_literal = try self.arena.allocator().create(_ast.IntegerLiteral);
         integer_literal.token = self.current_token;
-        integer_literal.value = std.fmt.parseInt(u64, self.current_token.literal, 10) catch {
+        integer_literal.value = std.fmt.parseInt(i64, self.current_token.literal, 10) catch {
             try self.appendError("Could not parse {s} as integer", .{self.current_token.literal});
             return error.ParserError;
         };
@@ -626,9 +626,9 @@ fn testParser(comptime input: []const u8, expected: _ast.Program) !void {
         return err;
     };
 
-    std.debug.print("{f}\n", .{program.*});
+    // std.debug.print("{f}\n", .{program.*});
 
-    try std.testing.expectEqualDeep(expected, program.*);
+    try std.testing.expectEqualDeep(expected, program);
 }
 
 test "return statements" {
