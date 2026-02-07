@@ -14,5 +14,10 @@ pub fn main() !void {
     var reader = std.fs.File.stdin().readerStreaming(&input_buffer);
     const stdin = &reader.interface;
 
-    try _repl.start(stdin, stdout);
+    var da = std.heap.DebugAllocator(.{}).init;
+    defer _ = da.deinit();
+
+    const allocator = da.allocator();
+
+    try _repl.start(allocator, stdin, stdout);
 }

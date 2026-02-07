@@ -47,7 +47,7 @@ pub const Token = struct {
         self: @This(),
         writer: *std.Io.Writer,
     ) std.Io.Writer.Error!void {
-        return writer.print("Token({}, {s})", .{ self.type, self.literal });
+        return writer.print("Token({}, '{s}')", .{ self.type, self.literal });
     }
 };
 
