@@ -4,28 +4,14 @@ const _object = @import("./object.zig");
 const _lexer = @import("./lexer.zig");
 const _parser = @import("./parser.zig");
 const _environment = @import("./environment.zig");
+const _builtin = @import("./builtin.zig");
 
-const FALSE_OK = booleanOk(false);
-const TRUE_OK = booleanOk(true);
-const NULL_OK = _object.ObjectOrError{
-    .object = _object.Object{ .value = _object.ObjectValue{ .NULL = {} }, .object_type = .VALUE },
-};
-
-inline fn integer(n: i64) _object.Object {
-    return _object.Object{ .value = _object.ObjectValue{ .INTEGER = n }, .object_type = .VALUE };
-}
-
-inline fn boolean(b: bool) _object.Object {
-    return _object.Object{ .value = _object.ObjectValue{ .BOOLEAN = b }, .object_type = .VALUE };
-}
-
-inline fn integerOk(n: i64) _object.ObjectOrError {
-    return .{ .object = integer(n) };
-}
-
-inline fn booleanOk(b: bool) _object.ObjectOrError {
-    return .{ .object = boolean(b) };
-}
+pub const FALSE_OK = _object.FALSE_OK;
+pub const TRUE_OK = _object.TRUE_OK;
+pub const NULL_OK = _object.NULL_OK;
+pub const integerOk = _object.integerOk;
+pub const booleanOk = _object.booleanOk;
+pub const functionOk = _object.functionOk;
 
 const EvalResult = error{OutOfMemory}!_object.ObjectOrError;
 
@@ -41,6 +27,9 @@ pub const Evaluator = struct {
         t.allocator = allocator;
         t.arena = std.heap.ArenaAllocator.init(allocator);
         t.environment = try _environment.Environment.init(t.arena.allocator());
+
+        try t.environment.set("print", _builtin.PrintBuiltin);
+
         return t;
     }
 
@@ -86,7 +75,7 @@ pub const Evaluator = struct {
             .let_statement => |x| blk: {
                 const value = try self.evaluateExpression(x.value, environment);
                 if (value == .eval_error) return value;
-                try environment.set(x.name.value, value.object);
+                try environment.set(x.name.value, value.object.value);
                 break :blk value;
             },
         };
@@ -103,8 +92,9 @@ pub const Evaluator = struct {
             .prefix_expression => |x| try self.evaluatePrefixExpression(x.*, environment),
             .infix_expression => |x| self.evaluateInfixExpression(x.*, environment),
             .if_expression => |x| self.evaluateIfExpression(x.*, environment),
-            .identifier => |x| self.evaluateIdentifier(x.*, environment),
-            else => |x| self.evalError("Unhandled expression {f}", .{x}),
+            .identifier => |x| self.evaluateIdentifier(x, environment),
+            .function_literal => |x| evaluateFunctionLiteral(x.*, environment),
+            .call_expression => |x| self.evaluateCallExpression(x.*, environment),
         };
     }
 
@@ -187,9 +177,13 @@ pub const Evaluator = struct {
         if (condition == .eval_error) return condition;
 
         if (isTruthy(condition.object)) {
-            return self.evaluateStatements(node.consequence.statements, try environment.createChild());
+            var env = try environment.createChild();
+            defer env.deinit();
+            return self.evaluateStatements(node.consequence.statements, env);
         } else if (node.alternative) |alt| {
-            return self.evaluateStatements(alt.statements, try environment.createChild());
+            var env = try environment.createChild();
+            defer env.deinit();
+            return self.evaluateStatements(alt.statements, env);
         } else {
             return NULL_OK;
         }
@@ -201,10 +195,73 @@ pub const Evaluator = struct {
         environment: *_environment.Environment,
     ) EvalResult {
         if (environment.get(node.value)) |obj| {
-            return _object.ObjectOrError{ .object = obj };
+            return _object.ObjectOrError{ .object = .{ .value = obj } };
         } else {
             return self.evalError("Identifier not found {s}", .{node.value});
         }
+    }
+
+    fn evaluateFunctionLiteral(
+        node: _ast.FunctionLiteral,
+        environment: *_environment.Environment,
+    ) EvalResult {
+        return functionOk(_object.FunctionObject{
+            .environment = try environment.createChild(),
+            .parameters = node.parameters,
+            .body = node.body,
+        });
+    }
+
+    fn evaluateCallExpression(
+        self: *Self,
+        node: _ast.CallExpression,
+        environment: *_environment.Environment,
+    ) EvalResult {
+        const func_or_err = try self.evaluateExpression(node.function, environment);
+        if (func_or_err == .eval_error) return func_or_err;
+
+        const func_or_other = func_or_err.object;
+        if (func_or_other.value != .FUNCTION and func_or_other.value != .BUILTIN) {
+            return self.evalError("Cannot invoke non function {f}", .{func_or_other.value});
+        }
+
+        const parameter_count = switch (func_or_other.value) {
+            .FUNCTION => func_or_other.value.FUNCTION.parameters.len,
+            .BUILTIN => func_or_other.value.BUILTIN.parameter_count,
+            else => unreachable,
+        };
+        // const func = func_or_other.value.FUNCTION;
+
+        if (parameter_count != node.arguments.len) {
+            return self.evalError(
+                "Invalid arguments count {d}; expected {d}",
+                .{ node.arguments.len, parameter_count },
+            );
+        }
+
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const args = try arena.allocator().alloc(_object.ObjectValue, node.arguments.len);
+        for (node.arguments, 0..) |a, i| {
+            const evaluated_a = try self.evaluateExpression(a, environment);
+            if (evaluated_a == .eval_error) return evaluated_a;
+            args[i] = evaluated_a.object.value;
+        }
+
+        return switch (func_or_other.value) {
+            .FUNCTION => |x| self.invokeFunction(x, args),
+            .BUILTIN => |x| x.body(args) catch |err|
+                try self.evalError("Error while invoking builtin: {}", .{err}),
+            else => unreachable,
+        };
+    }
+
+    fn invokeFunction(self: *Self, func: _object.FunctionObject, args: []const _object.ObjectValue) EvalResult {
+        for (args, func.parameters) |a, p| {
+            try func.environment.set(p.value, a);
+        }
+
+        return try self.evaluateStatements(func.body.statements, func.environment);
     }
 
     fn isTruthy(object: _object.Object) bool {

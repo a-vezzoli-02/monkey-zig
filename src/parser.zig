@@ -229,13 +229,11 @@ pub const Parser = struct {
         };
     }
     fn parseIdentifier(self: *Self) !_ast.Expression {
-        const identifier = try self.arena.allocator().create(_ast.Identifier);
-        identifier.* = self.parseIdentifierUnwrapped();
-        return _ast.Expression{ .identifier = identifier };
+        return _ast.Expression{ .identifier = self.parseIdentifierUnwrapped() };
     }
 
     fn parseIntegerLiteral(self: *Self) !_ast.Expression {
-        const integer_literal = try self.arena.allocator().create(_ast.IntegerLiteral);
+        var integer_literal: _ast.IntegerLiteral = undefined;
         integer_literal.token = self.current_token;
         integer_literal.value = std.fmt.parseInt(i64, self.current_token.literal, 10) catch {
             try self.appendError("Could not parse {s} as integer", .{self.current_token.literal});
@@ -245,7 +243,7 @@ pub const Parser = struct {
     }
 
     fn parseBooleanLiteral(self: *Self) !_ast.Expression {
-        const boolean_literal = try self.arena.allocator().create(_ast.BooleanLiteral);
+        var boolean_literal: _ast.BooleanLiteral = undefined;
         boolean_literal.token = self.current_token;
         boolean_literal.value = self.currentTokenIs(.TRUE);
         return _ast.Expression{ .boolean_literal = boolean_literal };
@@ -483,7 +481,7 @@ fn testCreateIdentifier(comptime value: []const u8) _ast.Identifier {
 
 fn testCreateIntegerLiteralExpr(comptime value: u64) _ast.Expression {
     return _ast.Expression{
-        .integer_literal = &_ast.IntegerLiteral{
+        .integer_literal = _ast.IntegerLiteral{
             .token = _token.Token{
                 .type = _token.TokenType.INT,
                 .literal = std.fmt.comptimePrint("{}", .{value}),
@@ -495,12 +493,12 @@ fn testCreateIntegerLiteralExpr(comptime value: u64) _ast.Expression {
 
 fn testCreateIdentifierExpr(comptime value: []const u8) _ast.Expression {
     return _ast.Expression{
-        .identifier = &testCreateIdentifier(value),
+        .identifier = testCreateIdentifier(value),
     };
 }
 
 fn testCreateBooleanLiteralExpr(comptime value: bool) _ast.Expression {
-    return _ast.Expression{ .boolean_literal = &_ast.BooleanLiteral{
+    return _ast.Expression{ .boolean_literal = _ast.BooleanLiteral{
         .token = if (value)
             _token.Token{ .type = .TRUE, .literal = "true" }
         else

@@ -1,5 +1,7 @@
 const std = @import("std");
 const _token = @import("./token.zig");
+const _commons = @import("./commons.zig");
+const OOM = _commons.OOM;
 
 pub const Node = union(enum) {
     expression: *const Expression,
@@ -10,9 +12,9 @@ pub const Node = union(enum) {
 const formatReturn = std.io.Writer.Error!void;
 
 pub const Expression = union(enum) {
-    identifier: *const Identifier,
-    integer_literal: *const IntegerLiteral,
-    boolean_literal: *const BooleanLiteral,
+    identifier: Identifier,
+    integer_literal: IntegerLiteral,
+    boolean_literal: BooleanLiteral,
     prefix_expression: *const PrefixExpression,
     infix_expression: *const InfixExpression,
     if_expression: *const IfExpression,
@@ -42,6 +44,39 @@ pub const Expression = union(enum) {
             Expression.call_expression => |x| try x.formatIndent(w, indent),
         }
     }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return switch (self) {
+            Expression.identifier => |x| .{ .identifier = try x.own(allocator) },
+            Expression.integer_literal => self,
+            Expression.boolean_literal => self,
+            Expression.prefix_expression => |x| blk: {
+                const p = try allocator.create(PrefixExpression);
+                p.* = try x.own(allocator);
+                break :blk .{ .prefix_expression = p };
+            },
+            Expression.infix_expression => |x| blk: {
+                const p = try allocator.create(InfixExpression);
+                p.* = try x.own(allocator);
+                break :blk .{ .infix_expression = p };
+            },
+            Expression.if_expression => |x| blk: {
+                const p = try allocator.create(IfExpression);
+                p.* = try x.own(allocator);
+                break :blk .{ .if_expression = p };
+            },
+            Expression.function_literal => |x| blk: {
+                const p = try allocator.create(FunctionLiteral);
+                p.* = try x.own(allocator);
+                break :blk .{ .function_literal = p };
+            },
+            Expression.call_expression => |x| blk: {
+                const p = try allocator.create(CallExpression);
+                p.* = try x.own(allocator);
+                break :blk .{ .call_expression = p };
+            },
+        };
+    }
 };
 
 pub const Identifier = struct {
@@ -61,6 +96,13 @@ pub const Identifier = struct {
         indent: u8,
     ) formatReturn {
         return printWithIndent(w, "Identifier({s})", .{self.value}, indent);
+    }
+
+    pub fn own(self: *const @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .value = try allocator.dupe(u8, self.value),
+            .token = self.token,
+        };
     }
 };
 
@@ -127,6 +169,14 @@ pub const PrefixExpression = struct {
         try w.print("\n", .{});
         try printWithIndent(w, ")", .{}, indent);
     }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .token = self.token,
+            .operator = self.operator,
+            .right = try self.right.own(allocator),
+        };
+    }
 };
 
 pub const InfixExpression = struct {
@@ -154,6 +204,15 @@ pub const InfixExpression = struct {
         try self.right.formatIndent(w, indent + 1);
         try w.print("\n", .{});
         try printWithIndent(w, ")", .{}, indent);
+    }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .token = self.token,
+            .operator = self.operator,
+            .left = try self.left.own(allocator),
+            .right = try self.right.own(allocator),
+        };
     }
 };
 
@@ -190,6 +249,15 @@ pub const IfExpression = struct {
 
         try printWithIndent(w, ")", .{}, indent);
     }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .token = self.token,
+            .condition = try self.condition.own(allocator),
+            .consequence = try self.consequence.own(allocator),
+            .alternative = if (self.alternative) |a| try a.own(allocator) else null,
+        };
+    }
 };
 
 pub const FunctionLiteral = struct {
@@ -222,6 +290,19 @@ pub const FunctionLiteral = struct {
         try w.print("\n", .{});
 
         try printWithIndent(w, ")", .{}, indent);
+    }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        const parameters = try allocator.alloc(Identifier, self.parameters.len);
+        for (self.parameters, 0..) |s, i| {
+            parameters[i] = try s.own(allocator);
+        }
+
+        return .{
+            .token = self.token,
+            .parameters = parameters,
+            .body = try self.body.own(allocator),
+        };
     }
 };
 
@@ -256,6 +337,19 @@ pub const CallExpression = struct {
 
         try printWithIndent(w, ")", .{}, indent);
     }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        const arguments = try allocator.alloc(Expression, self.arguments.len);
+        for (self.arguments, 0..) |s, i| {
+            arguments[i] = try s.own(allocator);
+        }
+
+        return .{
+            .token = self.token,
+            .arguments = arguments,
+            .function = try self.function.own(allocator),
+        };
+    }
 };
 
 pub const BlockStatement = struct {
@@ -280,6 +374,18 @@ pub const BlockStatement = struct {
             try w.print("\n", .{});
         }
         try printWithIndent(w, ")", .{}, indent);
+    }
+
+    pub fn own(self: *const @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        const statements = try allocator.alloc(Statement, self.statements.len);
+        for (self.statements, 0..) |s, i| {
+            statements[i] = try s.own(allocator);
+        }
+
+        return .{
+            .token = self.token,
+            .statements = statements,
+        };
     }
 };
 
@@ -310,6 +416,26 @@ pub const Statement = union(enum) {
             Statement.expression_statement => |x| try x.formatIndent(writer, indent),
         }
     }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return switch (self) {
+            Statement.let_statement => |x| blk: {
+                const p = try allocator.create(LetStatement);
+                p.* = try x.own(allocator);
+                break :blk .{ .let_statement = p };
+            },
+            Statement.return_statement => |x| blk: {
+                const p = try allocator.create(ReturnStatement);
+                p.* = try x.own(allocator);
+                break :blk .{ .return_statement = p };
+            },
+            Statement.expression_statement => |x| blk: {
+                const p = try allocator.create(ExpressionStatement);
+                p.* = try x.own(allocator);
+                break :blk .{ .expression_statement = p };
+            },
+        };
+    }
 };
 
 pub const LetStatement = struct {
@@ -336,6 +462,14 @@ pub const LetStatement = struct {
         try w.print("\n", .{});
         try printWithIndent(w, ")", .{}, indent);
     }
+
+    pub fn own(self: *const @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .token = self.token,
+            .name = try self.name.own(allocator),
+            .value = try self.value.own(allocator),
+        };
+    }
 };
 
 pub const ReturnStatement = struct {
@@ -359,6 +493,13 @@ pub const ReturnStatement = struct {
         try w.print("\n", .{});
         try printWithIndent(w, ")", .{}, indent);
     }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .token = self.token,
+            .value = try self.value.own(allocator),
+        };
+    }
 };
 
 pub const ExpressionStatement = struct {
@@ -380,6 +521,10 @@ pub const ExpressionStatement = struct {
         try self.expression.formatIndent(w, indent + 1);
         try w.print("\n", .{});
         try printWithIndent(w, ")", .{}, indent);
+    }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{ .expression = try self.expression.own(allocator) };
     }
 };
 

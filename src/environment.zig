@@ -7,7 +7,7 @@ pub const Environment = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
     parent: ?*Environment,
-    store: std.StringArrayHashMapUnmanaged(_object.Object),
+    store: std.StringArrayHashMapUnmanaged(_object.ObjectValue),
 
     pub fn init(allocator: std.mem.Allocator) error{OutOfMemory}!*Self {
         const t = try allocator.create(Self);
@@ -15,7 +15,7 @@ pub const Environment = struct {
         t.allocator = allocator;
         t.parent = null;
         t.arena = std.heap.ArenaAllocator.init(allocator);
-        t.store = std.StringArrayHashMapUnmanaged(_object.Object).empty;
+        t.store = std.StringArrayHashMapUnmanaged(_object.ObjectValue).empty;
 
         return t;
     }
@@ -25,12 +25,13 @@ pub const Environment = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn set(self: *Self, key: []const u8, value: _object.Object) error{OutOfMemory}!void {
-        const owned = try self.arena.allocator().dupe(u8, key);
-        try self.store.put(self.arena.allocator(), owned, value);
+    pub fn set(self: *Self, key: []const u8, value: _object.ObjectValue) error{OutOfMemory}!void {
+        const owned_key = try self.arena.allocator().dupe(u8, key);
+        const owned_value = try value.own(self.arena.allocator());
+        try self.store.put(self.arena.allocator(), owned_key, owned_value);
     }
 
-    pub fn get(self: *Self, key: []const u8) ?_object.Object {
+    pub fn get(self: *Self, key: []const u8) ?_object.ObjectValue {
         return self.store.get(key) orelse if (self.parent) |p| p.get(key) else null;
     }
 
@@ -48,6 +49,7 @@ pub const Environment = struct {
 
         var iter = self.store.iterator();
         while (iter.next()) |e| {
+            if (e.value_ptr.* == .BUILTIN) continue;
             try writer.print("  {s}: {f}\n", .{ e.key_ptr.*, e.value_ptr.* });
         }
 
