@@ -62,6 +62,7 @@ pub const Parser = struct {
 
         try t.putPrefix(.IDENT, Self.parseIdentifier);
         try t.putPrefix(.INT, Self.parseIntegerLiteral);
+        try t.putPrefix(.STRING, Self.parseStringLiteral);
         try t.putPrefix(.TRUE, Self.parseBooleanLiteral);
         try t.putPrefix(.FALSE, Self.parseBooleanLiteral);
         try t.putPrefix(.BANG, Self.parsePrefixExpression);
@@ -240,6 +241,15 @@ pub const Parser = struct {
             return error.ParserError;
         };
         return _ast.Expression{ .integer_literal = integer_literal };
+    }
+
+    fn parseStringLiteral(self: *Self) !_ast.Expression {
+        return _ast.Expression{
+            .string_literal = .{
+                .token = self.current_token,
+                .value = self.current_token.literal,
+            },
+        };
     }
 
     fn parseBooleanLiteral(self: *Self) !_ast.Expression {
@@ -485,6 +495,18 @@ fn testCreateIntegerLiteralExpr(comptime value: u64) _ast.Expression {
             .token = _token.Token{
                 .type = _token.TokenType.INT,
                 .literal = std.fmt.comptimePrint("{}", .{value}),
+            },
+            .value = value,
+        },
+    };
+}
+
+fn testCreateStringLiteralExpr(comptime value: []const u8) _ast.Expression {
+    return _ast.Expression{
+        .string_literal = _ast.StringLiteral{
+            .token = _token.Token{
+                .type = _token.TokenType.STRING,
+                .literal = value,
             },
             .value = value,
         },
@@ -969,6 +991,20 @@ test "call expression" {
                         ),
                     },
                 ),
+            ),
+        },
+    };
+
+    try testParser(input, expected);
+}
+
+test "string expression" {
+    const input = "\"hello world\"";
+
+    const expected = _ast.Program{
+        .statements = &[_]_ast.Statement{
+            testCreateExpressionStatementStat(
+                testCreateStringLiteralExpr("hello world"),
             ),
         },
     };

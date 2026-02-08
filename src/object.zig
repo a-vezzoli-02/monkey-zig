@@ -14,6 +14,10 @@ pub inline fn integer(n: i64) Object {
     return Object{ .value = ObjectValue{ .INTEGER = n }, .object_type = .VALUE };
 }
 
+pub inline fn string(s: []const u8) Object {
+    return Object{ .value = ObjectValue{ .STRING = s }, .object_type = .VALUE };
+}
+
 pub inline fn boolean(b: bool) Object {
     return Object{ .value = ObjectValue{ .BOOLEAN = b }, .object_type = .VALUE };
 }
@@ -26,6 +30,10 @@ pub inline fn integerOk(n: i64) ObjectOrError {
     return .{ .object = integer(n) };
 }
 
+pub inline fn stringOk(s: []const u8) ObjectOrError {
+    return .{ .object = string(s) };
+}
+
 pub inline fn booleanOk(b: bool) ObjectOrError {
     return .{ .object = boolean(b) };
 }
@@ -36,6 +44,7 @@ pub inline fn functionOk(f: FunctionObject) ObjectOrError {
 
 pub const ObjectValueType = enum {
     INTEGER,
+    STRING,
     BOOLEAN,
     FUNCTION,
     BUILTIN,
@@ -70,6 +79,7 @@ pub const BuiltinObject = struct {
 
 pub const ObjectValue = union(ObjectValueType) {
     INTEGER: i64,
+    STRING: []const u8,
     BOOLEAN: bool,
     FUNCTION: FunctionObject,
     BUILTIN: BuiltinObject,
@@ -81,6 +91,7 @@ pub const ObjectValue = union(ObjectValueType) {
     ) std.Io.Writer.Error!void {
         return switch (self) {
             .INTEGER => |x| writer.print("{}", .{x}),
+            .STRING => |x| writer.print("\"{s}\"", .{x}),
             .BOOLEAN => |x| writer.print("{}", .{x}),
             .FUNCTION => writer.print("FN", .{}),
             .BUILTIN => writer.print("BUILTIN", .{}),

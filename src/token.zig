@@ -7,6 +7,7 @@ pub const TokenType = enum {
     // Identifiers + literals
     IDENT, // add, foobar, x, y, ...
     INT, // 1343456
+    STRING, // ABC
 
     // Operators
     ASSIGN,

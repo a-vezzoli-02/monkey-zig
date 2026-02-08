@@ -64,6 +64,14 @@ pub const Lexer = struct {
             '*' => Token{ .type = .ASTERISK, .literal = current_slice },
             '<' => Token{ .type = .LT, .literal = current_slice },
             '>' => Token{ .type = .GT, .literal = current_slice },
+            '"' => blk: {
+                const start = self.position + 1;
+                self.readChar();
+                while (self.current_char != '"' and self.current_char != 0) {
+                    self.readChar();
+                }
+                break :blk Token{ .type = .STRING, .literal = self.input[start..(self.position)] };
+            },
             else => blk: {
                 if (isLetter(self.current_char)) {
                     const ident = self.readIdentifier();
@@ -153,6 +161,8 @@ test "test next token" {
         \\
         \\10 == 10;
         \\10 != 9;
+        \\"foobar"
+        \\"foo bar"
     ;
 
     const expected = &[_]Token{
@@ -234,6 +244,9 @@ test "test next token" {
         Token{ .type = .NOT_EQ, .literal = "!=" },
         Token{ .type = .INT, .literal = "9" },
         Token{ .type = .SEMICOLON, .literal = ";" },
+
+        Token{ .type = .STRING, .literal = "foobar" },
+        Token{ .type = .STRING, .literal = "foo bar" },
 
         Token{ .type = .EOF, .literal = "" },
     };

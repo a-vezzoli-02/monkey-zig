@@ -10,6 +10,7 @@ pub const FALSE_OK = _object.FALSE_OK;
 pub const TRUE_OK = _object.TRUE_OK;
 pub const NULL_OK = _object.NULL_OK;
 pub const integerOk = _object.integerOk;
+pub const stringOk = _object.stringOk;
 pub const booleanOk = _object.booleanOk;
 pub const functionOk = _object.functionOk;
 
@@ -88,6 +89,7 @@ pub const Evaluator = struct {
     ) EvalResult {
         return switch (node) {
             .integer_literal => |x| integerOk(x.value),
+            .string_literal => |x| stringOk(x.value),
             .boolean_literal => |x| booleanOk(x.value),
             .prefix_expression => |x| try self.evaluatePrefixExpression(x.*, environment),
             .infix_expression => |x| self.evaluateInfixExpression(x.*, environment),
@@ -161,6 +163,21 @@ pub const Evaluator = struct {
             return switch (node.operator) {
                 .EQ => booleanOk(left_bool == right_bool),
                 .NOT_EQ => booleanOk(left_bool != right_bool),
+                else => NULL_OK,
+            };
+        } else if (left_type == .STRING) {
+            const left_string = left_value.STRING;
+            const right_string = right_value.STRING;
+
+            return switch (node.operator) {
+                .PLUS => blk: {
+                    const concat = try std.mem.concat(
+                        self.arena.allocator(),
+                        u8,
+                        &[_][]const u8{ left_string, right_string },
+                    );
+                    break :blk stringOk(concat);
+                },
                 else => NULL_OK,
             };
         } else {
@@ -439,6 +456,26 @@ test "let statements" {
         .{ .input = "let a = 5 * 5; a;", .expected = integerOk(25) },
         .{ .input = "let a = 5; let b = a; b;", .expected = integerOk(5) },
         .{ .input = "let a = 5; let b = a; let c = a + b + 5; c;", .expected = integerOk(15) },
+    };
+
+    for (input) |x| {
+        try testEvaluator(x);
+    }
+}
+
+test "string" {
+    const input = [_]TestInput{
+        .{ .input = "\"Hello world!\"", .expected = stringOk("Hello world!") },
+    };
+
+    for (input) |x| {
+        try testEvaluator(x);
+    }
+}
+
+test "string concat" {
+    const input = [_]TestInput{
+        .{ .input = "\"Hello\" + \" \" + \"world!\"", .expected = stringOk("Hello world!") },
     };
 
     for (input) |x| {

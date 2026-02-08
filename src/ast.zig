@@ -14,6 +14,7 @@ const formatReturn = std.io.Writer.Error!void;
 pub const Expression = union(enum) {
     identifier: Identifier,
     integer_literal: IntegerLiteral,
+    string_literal: StringLiteral,
     boolean_literal: BooleanLiteral,
     prefix_expression: *const PrefixExpression,
     infix_expression: *const InfixExpression,
@@ -36,6 +37,7 @@ pub const Expression = union(enum) {
         switch (self) {
             Expression.identifier => |x| try x.formatIndent(w, indent),
             Expression.integer_literal => |x| try x.formatIndent(w, indent),
+            Expression.string_literal => |x| try x.formatIndent(w, indent),
             Expression.prefix_expression => |x| try x.formatIndent(w, indent),
             Expression.infix_expression => |x| try x.formatIndent(w, indent),
             Expression.boolean_literal => |x| try x.formatIndent(w, indent),
@@ -49,6 +51,7 @@ pub const Expression = union(enum) {
         return switch (self) {
             Expression.identifier => |x| .{ .identifier = try x.own(allocator) },
             Expression.integer_literal => self,
+            Expression.string_literal => |x| .{ .string_literal = try x.own(allocator) },
             Expression.boolean_literal => self,
             Expression.prefix_expression => |x| blk: {
                 const p = try allocator.create(PrefixExpression);
@@ -123,6 +126,33 @@ pub const IntegerLiteral = struct {
         indent: u8,
     ) formatReturn {
         return printWithIndent(w, "IntegerLiteral({d})", .{self.value}, indent);
+    }
+};
+
+pub const StringLiteral = struct {
+    token: _token.Token, // "
+    value: []const u8,
+
+    pub fn format(
+        self: @This(),
+        writer: *std.Io.Writer,
+    ) formatReturn {
+        return self.formatIndent(writer, 0);
+    }
+
+    pub fn formatIndent(
+        self: *const @This(),
+        w: *std.Io.Writer,
+        indent: u8,
+    ) formatReturn {
+        return printWithIndent(w, "StringLiteral({s})", .{self.value}, indent);
+    }
+
+    pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
+        return .{
+            .token = self.token,
+            .value = try allocator.dupe(u8, self.value),
+        };
     }
 };
 
