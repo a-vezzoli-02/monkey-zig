@@ -22,3 +22,10 @@ pub fn main() !void {
 
     try _repl.start(allocator, stdin, stdout);
 }
+
+const expect = std.testing.expect;
+
+test "addition" {
+    const result = 2 + 2;
+    try expect(result == 4);
+}

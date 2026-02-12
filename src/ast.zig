@@ -420,9 +420,9 @@ pub const BlockStatement = struct {
 };
 
 pub const Statement = union(enum) {
-    let_statement: *const LetStatement,
-    return_statement: *const ReturnStatement,
-    expression_statement: *const ExpressionStatement,
+    let_statement: LetStatement,
+    return_statement: ReturnStatement,
+    expression_statement: ExpressionStatement,
 
     pub fn format(
         self: @This(),
@@ -449,21 +449,9 @@ pub const Statement = union(enum) {
 
     pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
         return switch (self) {
-            Statement.let_statement => |x| blk: {
-                const p = try allocator.create(LetStatement);
-                p.* = try x.own(allocator);
-                break :blk .{ .let_statement = p };
-            },
-            Statement.return_statement => |x| blk: {
-                const p = try allocator.create(ReturnStatement);
-                p.* = try x.own(allocator);
-                break :blk .{ .return_statement = p };
-            },
-            Statement.expression_statement => |x| blk: {
-                const p = try allocator.create(ExpressionStatement);
-                p.* = try x.own(allocator);
-                break :blk .{ .expression_statement = p };
-            },
+            Statement.let_statement => |x| .{ .let_statement = try x.own(allocator) },
+            Statement.return_statement => |x| .{ .return_statement = try x.own(allocator) },
+            Statement.expression_statement => |x| .{ .expression_statement = try x.own(allocator) },
         };
     }
 };

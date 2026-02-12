@@ -142,8 +142,8 @@ pub const Parser = struct {
         }
     }
 
-    fn parseLetStatement(self: *Self) !*_ast.LetStatement {
-        const statement = try self.arena.allocator().create(_ast.LetStatement);
+    fn parseLetStatement(self: *Self) !_ast.LetStatement {
+        var statement: _ast.LetStatement = undefined;
         statement.token = self.current_token;
 
         try self.expectPeek(.IDENT);
@@ -163,8 +163,8 @@ pub const Parser = struct {
         return statement;
     }
 
-    fn parseReturnStatement(self: *Self) !*_ast.ReturnStatement {
-        const statement = try self.arena.allocator().create(_ast.ReturnStatement);
+    fn parseReturnStatement(self: *Self) !_ast.ReturnStatement {
+        var statement: _ast.ReturnStatement = undefined;
         statement.token = self.current_token;
         self.nextToken();
         statement.value = try self.parseExpression(.LOWEST);
@@ -174,8 +174,8 @@ pub const Parser = struct {
         return statement;
     }
 
-    fn parseExpressionStatement(self: *Self) !*_ast.ExpressionStatement {
-        const statement = try self.arena.allocator().create(_ast.ExpressionStatement);
+    fn parseExpressionStatement(self: *Self) !_ast.ExpressionStatement {
+        var statement: _ast.ExpressionStatement = undefined;
         statement.expression = try self.parseExpression(.LOWEST);
 
         if (self.peekTokenIs(.SEMICOLON)) {
@@ -454,7 +454,7 @@ fn testCreateIdentToken(comptime value: []const u8) _token.Token {
 
 fn testCreateReturnStatementStat(comptime value: _ast.Expression) _ast.Statement {
     return _ast.Statement{
-        .return_statement = &_ast.ReturnStatement{
+        .return_statement = _ast.ReturnStatement{
             .token = _token.Token{ .literal = "return", .type = .RETURN },
             .value = value,
         },
@@ -463,7 +463,7 @@ fn testCreateReturnStatementStat(comptime value: _ast.Expression) _ast.Statement
 
 fn testCreateExpressionStatementStat(comptime value: _ast.Expression) _ast.Statement {
     return _ast.Statement{
-        .expression_statement = &_ast.ExpressionStatement{
+        .expression_statement = _ast.ExpressionStatement{
             .expression = value,
         },
     };
@@ -474,7 +474,7 @@ fn testCreateLetStatementStat(
     comptime value: _ast.Expression,
 ) _ast.Statement {
     return _ast.Statement{
-        .let_statement = &_ast.LetStatement{
+        .let_statement = _ast.LetStatement{
             .token = _token.Token{ .literal = "let", .type = .LET },
             .name = name,
             .value = value,
