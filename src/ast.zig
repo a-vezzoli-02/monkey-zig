@@ -3,12 +3,6 @@ const _token = @import("./token.zig");
 const _commons = @import("./commons.zig");
 const OOM = _commons.OOM;
 
-pub const Node = union(enum) {
-    expression: *const Expression,
-    statement: *const Statement,
-    program: *const Program,
-};
-
 const formatReturn = std.io.Writer.Error!void;
 
 pub const Expression = union(enum) {
@@ -35,48 +29,21 @@ pub const Expression = union(enum) {
         indent: u8,
     ) formatReturn {
         switch (self) {
-            Expression.identifier => |x| try x.formatIndent(w, indent),
-            Expression.integer_literal => |x| try x.formatIndent(w, indent),
-            Expression.string_literal => |x| try x.formatIndent(w, indent),
-            Expression.prefix_expression => |x| try x.formatIndent(w, indent),
-            Expression.infix_expression => |x| try x.formatIndent(w, indent),
-            Expression.boolean_literal => |x| try x.formatIndent(w, indent),
-            Expression.if_expression => |x| try x.formatIndent(w, indent),
-            Expression.function_literal => |x| try x.formatIndent(w, indent),
-            Expression.call_expression => |x| try x.formatIndent(w, indent),
+            inline else => |x| try x.formatIndent(w, indent),
         }
     }
 
     pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
         return switch (self) {
-            Expression.identifier => |x| .{ .identifier = try x.own(allocator) },
-            Expression.integer_literal => self,
-            Expression.string_literal => |x| .{ .string_literal = try x.own(allocator) },
-            Expression.boolean_literal => self,
-            Expression.prefix_expression => |x| blk: {
-                const p = try allocator.create(PrefixExpression);
-                p.* = try x.own(allocator);
-                break :blk .{ .prefix_expression = p };
-            },
-            Expression.infix_expression => |x| blk: {
-                const p = try allocator.create(InfixExpression);
-                p.* = try x.own(allocator);
-                break :blk .{ .infix_expression = p };
-            },
-            Expression.if_expression => |x| blk: {
-                const p = try allocator.create(IfExpression);
-                p.* = try x.own(allocator);
-                break :blk .{ .if_expression = p };
-            },
-            Expression.function_literal => |x| blk: {
-                const p = try allocator.create(FunctionLiteral);
-                p.* = try x.own(allocator);
-                break :blk .{ .function_literal = p };
-            },
-            Expression.call_expression => |x| blk: {
-                const p = try allocator.create(CallExpression);
-                p.* = try x.own(allocator);
-                break :blk .{ .call_expression = p };
+            Expression.boolean_literal, Expression.integer_literal => self,
+
+            inline Expression.identifier, Expression.string_literal => |payload, tag| @unionInit(@This(), @tagName(tag), try payload.own(allocator)),
+
+            inline else => |payload, tag| blk: {
+                const payload_type: std.builtin.Type = @typeInfo(@TypeOf(payload));
+                const p = try allocator.create(payload_type.pointer.child);
+                p.* = try payload.own(allocator);
+                break :blk @unionInit(@This(), @tagName(tag), p);
             },
         };
     }
@@ -429,9 +396,7 @@ pub const Statement = union(enum) {
         writer: *std.Io.Writer,
     ) formatReturn {
         switch (self) {
-            Statement.let_statement => |x| try writer.print("{f}", .{x}),
-            Statement.return_statement => |x| try writer.print("{f}", .{x}),
-            Statement.expression_statement => |x| try writer.print("{f}", .{x}),
+            inline else => |x| return try writer.print("{f}", .{x}),
         }
     }
 
@@ -441,17 +406,17 @@ pub const Statement = union(enum) {
         indent: u8,
     ) formatReturn {
         switch (self) {
-            Statement.let_statement => |x| try x.formatIndent(writer, indent),
-            Statement.return_statement => |x| try x.formatIndent(writer, indent),
-            Statement.expression_statement => |x| try x.formatIndent(writer, indent),
+            inline else => |payload, tag| return @unionInit(
+                formatReturn,
+                @tagName(tag),
+                try payload.formatIndent(writer, indent),
+            ),
         }
     }
 
     pub fn own(self: @This(), allocator: std.mem.Allocator) OOM(@This()) {
         return switch (self) {
-            Statement.let_statement => |x| .{ .let_statement = try x.own(allocator) },
-            Statement.return_statement => |x| .{ .return_statement = try x.own(allocator) },
-            Statement.expression_statement => |x| .{ .expression_statement = try x.own(allocator) },
+            inline else => |payload, tag| @unionInit(@This(), @tagName(tag), try payload.own(allocator)),
         };
     }
 };
